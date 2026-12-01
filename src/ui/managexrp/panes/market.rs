@@ -13,7 +13,7 @@ use crate::ui::components::grid;
 use crate::ui::managexrp::xrptrade::{self as trade, depth, disp, ASK_WASH, BID_WASH};
 use crate::utils::add_commas;
 use crate::utils::fonts::MONO;
-use crate::utils::orderbook::{display_levels, fmt_price, mid_and_spread, oriented, DEGENERATE_SPREAD_PCT};
+use crate::utils::orderbook::{display_levels, fmt_price, mid_and_spread, oriented, shown, DEGENERATE_SPREAD_PCT};
 use crate::utils::theme::CompactPalette;
 
 use super::NA;
@@ -50,8 +50,9 @@ pub fn book<'a>(state: &'a AppState, cp: &'static CompactPalette, scale: f32) ->
         let inner = size.width.max(1.0);
         let (base, quote) = trade_market_pair(state);
         let (book, _) = oriented(base, quote).unwrap_or_default();
-        let asks = display_levels(&book.asks, true, SHOW);
-        let bids = display_levels(&book.bids, false, SHOW);
+        let (drawn, _) = shown(base, quote).unwrap_or_default();
+        let asks = display_levels(&drawn.asks, true, SHOW);
+        let bids = display_levels(&drawn.bids, false, SHOW);
         let picking = trade::manual(state);
         let clickable = picking && !crate::controller::xrp::trade_locked(state);
         let selected = match &state.trade_view {
@@ -246,7 +247,8 @@ fn depth_window(state: &AppState) -> (Option<f64>, f64) {
     let (base, quote) = trade_market_pair(state);
     let (book, _) = oriented(base, quote).unwrap_or_default();
     let mid = mid_and_spread(&book).map(|(m, _)| m).filter(|m| *m > 0.0);
-    let pct = depth::window_pct(&book.bids, &book.asks, mid.unwrap_or(0.0), typed_limit(state));
+    let (drawn, _) = shown(base, quote).unwrap_or_default();
+    let pct = depth::window_pct(&drawn.bids, &drawn.asks, mid.unwrap_or(0.0), typed_limit(state));
     (mid, pct)
 }
 
@@ -265,7 +267,7 @@ pub fn depth<'a>(state: &'a AppState, cp: &'static CompactPalette, scale: f32) -
         return super::empty("No pair selected", cp, scale);
     }
     let (base, quote) = trade_market_pair(state);
-    let (book, _) = oriented(base, quote).unwrap_or_default();
+    let (book, _) = shown(base, quote).unwrap_or_default();
     let (mid, pct) = depth_window(state);
     let (lo, hi) = mid
         .map(|m| (m * (1.0 - pct / 100.0), m * (1.0 + pct / 100.0)))

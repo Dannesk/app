@@ -634,7 +634,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
             push_trade_ticket(state);
         }
         Message::TradeMarketSelected => {
-            if pair_quote(state).is_some_and(|q| q.market_ok) && state.trade_mode != Some(TradeKind::Market) {
+            if pair_quote(state).map_or(true, |q| q.market_ok) && state.trade_mode != Some(TradeKind::Market) {
                 unlock_trade(state);
                 state.trade_mode = Some(TradeKind::Market);
                 state.trade_limit_price.clear();
@@ -931,8 +931,8 @@ pub(crate) fn unlock_trade(state: &mut AppState) {
 }
 
 fn reset_ticket(state: &mut AppState) {
-    state.trade_side = None;
-    state.trade_mode = None;
+    state.trade_side = Some(TradeSide::Buy);
+    state.trade_mode = Some(TradeKind::Market);
     state.trade_amount.clear();
     state.trade_limit_price.clear();
     state.trade_figure = PlainField::TradeAmount;
@@ -1467,6 +1467,7 @@ mod tests {
                 tif: TradeTif::Gtc,
             },
             market_ok: true,
+            restricted: None,
             require_auth: false,
             global_freeze: false,
             bids: Vec::new(),
@@ -1499,20 +1500,20 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_order_keeps_the_pair_and_picks_nothing() {
-        let mut state = on_pair(Some(TradeSide::Sell), Some(TradeKind::Market));
+    fn a_finished_order_keeps_the_pair_and_opens_on_buy_market() {
+        let mut state = on_pair(Some(TradeSide::Sell), Some(TradeKind::Limit));
         state.trade_amount = "1".to_string();
 
         clear_trade_inputs(&mut state);
 
         assert_eq!(trade_market_pair(&state), ("XRP", "RLUSD"));
-        assert_eq!((state.trade_side, state.trade_mode), (None, None), "a side or kind survived");
+        assert_eq!((state.trade_side, state.trade_mode), (Some(TradeSide::Buy), Some(TradeKind::Market)), "the old side or kind survived");
         assert_eq!(state.trade_amount, "");
     }
 
     #[test]
-    fn picking_a_pair_drops_the_review_lock_and_picks_nothing() {
-        let mut state = on_pair(Some(TradeSide::Sell), Some(TradeKind::Market));
+    fn picking_a_pair_drops_the_review_lock_and_opens_on_buy_market() {
+        let mut state = on_pair(Some(TradeSide::Sell), Some(TradeKind::Limit));
         state.trade_tif = TradeTif::Fok;
         state.trade_amount = "500".to_string();
         state.trade_view = TradeView::Review(Box::new(frozen_quote()));
@@ -1523,7 +1524,7 @@ mod tests {
 
         assert_eq!(state.trade_view, TradeView::Ticket, "the lock survived a pair pick");
         assert_eq!(state.trade_review_fee, None);
-        assert_eq!((state.trade_side, state.trade_mode), (None, None), "a pick preselected something");
+        assert_eq!((state.trade_side, state.trade_mode), (Some(TradeSide::Buy), Some(TradeKind::Market)), "a pick kept the old side or kind");
         assert_eq!(state.trade_tif, TradeTif::Gtc);
         assert_eq!(state.trade_amount, "");
         assert_eq!(state.trade_pair_list, None);

@@ -108,7 +108,7 @@ fn sign_h(inner: f32, cp: &'static CompactPalette, scale: f32) -> f32 {
 
 fn form<'a>(state: &'a AppState, inner: f32, cp: &'static CompactPalette, scale: f32) -> Element<'a, Message> {
     let quote = quote_now();
-    let market_ok = quote.as_ref().is_some_and(|q| q.market_ok);
+    let market_ok = quote.as_ref().map_or(true, |q| q.market_ok);
     let (middle, action) = match (face(state), locked(state)) {
         (Face::Review, Some(q)) => review_face(state, q, cp, scale),
         (Face::Sign, Some(q)) => sign_face(state, q, inner, cp, scale),
@@ -395,11 +395,20 @@ fn gate(state: &AppState, quote: Option<&TradeQuote>, cp: &'static CompactPalett
 }
 
 fn stage_note(state: &AppState, quote: Option<&TradeQuote>, cp: &'static CompactPalette) -> Option<(String, Color)> {
-    const LIMIT_ONLY: &str = "Limit only: market orders need XRP on one side";
+    if quote.is_some_and(|q| q.global_freeze) {
+        return Some(("Frozen by the issuer \u{b7} nothing can trade right now".to_string(), cp.amber));
+    }
+    let limit_only = || {
+        let issuer = quote
+            .and_then(|q| q.restricted.as_deref())
+            .and_then(crate::utils::tokens::by_code)
+            .map_or("the issuer", |t| t.issuer_name);
+        format!("Limit only: {issuer} restricts market orders")
+    };
     if state.trade_mode != Some(TradeKind::Market) {
         let offered = quote.is_some_and(|q| q.market_ok);
-        if !offered && quote.is_some() && state.trade_limit_price.trim().is_empty() {
-            return Some((LIMIT_ONLY.to_string(), cp.dim));
+        if !offered && quote.is_some() && typed_price(&state.trade_limit_price).is_none() {
+            return Some((limit_only(), cp.dim));
         }
         return None;
     }
@@ -417,7 +426,7 @@ fn stage_note(state: &AppState, quote: Option<&TradeQuote>, cp: &'static Compact
             "No offers right now \u{b7} a limit order can still rest".to_string(),
             cp.amber,
         )),
-        Verdict::LimitOnly => Some((LIMIT_ONLY.to_string(), cp.dim)),
+        Verdict::LimitOnly => Some((limit_only(), cp.dim)),
         Verdict::Idle | Verdict::Walked { .. } => None,
     }
 }
