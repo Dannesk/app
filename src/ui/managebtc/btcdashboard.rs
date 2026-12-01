@@ -123,7 +123,6 @@ fn pane_content<'a>(
             | PaneKind::Book
             | PaneKind::Depth
             | PaneKind::Tokens
-            | PaneKind::AvailableTokens
             | PaneKind::Empty => (Space::new().boxed(), None, grid::well_pane(Message::BtcGrid, cp, scale)),
         };
 

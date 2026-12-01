@@ -152,12 +152,7 @@ fn pane_content<'a>(
                 panes_ui::lists::meta(state, cp, scale),
                 panes_ui::lists::view(state, cp, scale),
             ),
-            PaneKind::Tokens => (strip(&panes_ui::tokens::held_title(state)), None, panes_ui::tokens::held(state, cp, scale)),
-            PaneKind::AvailableTokens => (
-                strip(&panes_ui::tokens::available_title(state)),
-                None,
-                panes_ui::tokens::available(state, cp, scale),
-            ),
+            PaneKind::Tokens => (strip(&panes_ui::tokens::title(state)), None, panes_ui::tokens::view(state, cp, scale)),
             PaneKind::Fees | PaneKind::Blocks | PaneKind::Mempool | PaneKind::Intervals | PaneKind::Empty => {
                 (Space::new().boxed(), None, grid::well_pane(Message::Grid, cp, scale))
             }

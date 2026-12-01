@@ -254,11 +254,14 @@ pub fn runs(segs: Vec<Seg>, mono_size: f32, word_size: f32) -> Element<'static, 
     rich_text(spans).wrapping(Wrapping::None).boxed()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn token_row<'a>(
     symbol: &str,
     issuer: String,
     right: Element<'a, Message>,
     dead: bool,
+    rule: bool,
+    msg: Option<Message>,
     cp: &'static CompactPalette,
     scale: f32,
 ) -> Element<'a, Message> {
@@ -267,18 +270,23 @@ pub fn token_row<'a>(
         Space::new().height(3.0 * scale),
         text(issuer).size(ISSUER * scale).color(if dead { cp.faint } else { cp.dim }).wrapping(Wrapping::None),
     ];
-    column![
-        container(
-            row![left, Space::new().width(Length::Fill), right]
-                .spacing(12.0 * scale)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding(Padding::new(0.0).top(TOKEN_ROW_PAD_V * scale).bottom(TOKEN_ROW_PAD_V * scale).left(TOKEN_ROW_PAD_H * scale).right(TOKEN_ROW_PAD_H * scale)),
-        container(compact::hairline(cp.rule)).width(Length::Fill),
-    ]
+    let line = container(
+        row![left, Space::new().width(Length::Fill), right]
+            .spacing(12.0 * scale)
+            .align_y(Alignment::Center),
+    )
     .width(Length::Fill)
-    .boxed()
+    .padding(Padding::new(0.0).top(TOKEN_ROW_PAD_V * scale).bottom(TOKEN_ROW_PAD_V * scale).left(TOKEN_ROW_PAD_H * scale).right(TOKEN_ROW_PAD_H * scale));
+    let mut col = column![pressable(line.boxed(), msg, cp)].width(Length::Fill);
+    if rule {
+        col = col.push(
+            container(compact::hairline(cp.rule))
+                .width(Length::Fill)
+                .padding(Padding::new(0.0).left(TOKEN_ROW_PAD_H * scale).right(TOKEN_ROW_PAD_H * scale))
+                .boxed(),
+        );
+    }
+    col.boxed()
 }
 
 pub fn sign_mode() -> EnableInputMode {

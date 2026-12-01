@@ -43,7 +43,6 @@ pub enum PaneKind {
     Depth,
     Transactions,
     Tokens,
-    AvailableTokens,
     Fees,
     Blocks,
     Mempool,
@@ -61,11 +60,9 @@ fn clear_pane_form(state: &mut AppState, chain: Chain, kind: PaneKind) {
             xrp::clear_cancel_form(state);
             state.xrp_tx_selected = None;
         }
-        (Chain::Xrp, PaneKind::AvailableTokens) => {
+        (Chain::Xrp, PaneKind::Tokens) => {
             xrp::clear_enable_form(state);
             state.show_enable = false;
-        }
-        (Chain::Xrp, PaneKind::Tokens) => {
             xrp::clear_disable_form(state);
             state.disable_token = None;
             state.token_details = None;
@@ -95,7 +92,6 @@ fn form_kinds(chain: Chain) -> &'static [PaneKind] {
             PaneKind::Receive,
             PaneKind::Ticket,
             PaneKind::Transactions,
-            PaneKind::AvailableTokens,
             PaneKind::Tokens,
             PaneKind::Wallet,
         ],
@@ -148,7 +144,7 @@ impl PaneKind {
         PaneKind::Blocks,
     ];
 
-    pub const CANONICAL: [PaneKind; 12] = [
+    pub const CANONICAL: [PaneKind; 11] = [
         PaneKind::Balance,
         PaneKind::Chart,
         PaneKind::Send,
@@ -160,7 +156,6 @@ impl PaneKind {
         PaneKind::Depth,
         PaneKind::Transactions,
         PaneKind::Tokens,
-        PaneKind::AvailableTokens,
     ];
 
     pub const DEFAULT: [PaneKind; 6] = [
@@ -185,7 +180,6 @@ impl PaneKind {
             PaneKind::Depth => "depth",
             PaneKind::Transactions => "transactions",
             PaneKind::Tokens => "tokens",
-            PaneKind::AvailableTokens => "available tokens",
             PaneKind::Fees => "fees",
             PaneKind::Blocks => "network",
             PaneKind::Mempool => "mempool",
@@ -207,7 +201,6 @@ impl PaneKind {
             PaneKind::Depth => "depth",
             PaneKind::Transactions => "transactions",
             PaneKind::Tokens => "tokens",
-            PaneKind::AvailableTokens => "available_tokens",
             PaneKind::Fees => "fees",
             PaneKind::Blocks => "blocks",
             PaneKind::Mempool => "mempool",
@@ -237,7 +230,6 @@ impl PaneKind {
             PaneKind::Depth => "Depth",
             PaneKind::Transactions => "Transactions",
             PaneKind::Tokens => "Tokens",
-            PaneKind::AvailableTokens => "Available tokens",
             PaneKind::Fees => "Fees",
             PaneKind::Blocks => "Network",
             PaneKind::Mempool => "Mempool",
@@ -283,7 +275,7 @@ impl PaneTree {
                 ratio: 0.5,
                 a: Box::new(PaneTree::Split {
                     axis: Axis::Horizontal,
-                    ratio: 0.71,
+                    ratio: 0.74,
                     a: leaf(PaneKind::Send),
                     b: leaf(PaneKind::Wallet),
                 }),
@@ -892,7 +884,7 @@ mod tests {
             (Chain::Xrp, PaneKind::Send, SecureField::SendSeed),
             (Chain::Xrp, PaneKind::Ticket, SecureField::TradeSeed),
             (Chain::Xrp, PaneKind::Transactions, SecureField::CancelSeed),
-            (Chain::Xrp, PaneKind::AvailableTokens, SecureField::EnableSeed),
+            (Chain::Xrp, PaneKind::Tokens, SecureField::EnableSeed),
             (Chain::Xrp, PaneKind::Tokens, SecureField::DisableSeed),
             (Chain::Xrp, PaneKind::Wallet, SecureField::ReimportSeed),
             (Chain::Btc, PaneKind::Send, SecureField::BtcSendSeed),
@@ -954,7 +946,6 @@ mod tests {
                     (Chain::Xrp, PaneKind::Send) => SecureField::SendSeed,
                     (Chain::Xrp, PaneKind::Ticket) => SecureField::TradeSeed,
                     (Chain::Xrp, PaneKind::Transactions) => SecureField::CancelSeed,
-                    (Chain::Xrp, PaneKind::AvailableTokens) => SecureField::EnableSeed,
                     (Chain::Xrp, PaneKind::Tokens) => SecureField::DisableSeed,
                     (Chain::Xrp, PaneKind::Wallet) => SecureField::ReimportSeed,
                     (Chain::Btc, PaneKind::Send) => SecureField::BtcSendSeed,
@@ -976,14 +967,15 @@ mod tests {
         state.btc_key_mgmt_restoring = true;
         state.show_enable = true;
         state.token_details = Some("RLUSD");
+        state.disable_token = Some("RLUSD");
         clear_pane_form(&mut state, Chain::Xrp, PaneKind::Wallet);
         clear_pane_form(&mut state, Chain::Btc, PaneKind::Wallet);
-        clear_pane_form(&mut state, Chain::Xrp, PaneKind::AvailableTokens);
         clear_pane_form(&mut state, Chain::Xrp, PaneKind::Tokens);
         assert!(!state.key_mgmt_restoring, "the XRP wallet pane stayed on restore");
         assert!(!state.btc_key_mgmt_restoring, "the BTC wallet pane stayed on restore");
-        assert!(!state.show_enable, "available tokens stayed on the enable face");
+        assert!(!state.show_enable, "tokens stayed on the enable face");
         assert_eq!(state.token_details, None, "tokens stayed on a token's details");
+        assert_eq!(state.disable_token, None, "tokens stayed on the remove face");
     }
 
     #[test]
