@@ -20,7 +20,15 @@ use crate::utils::theme::CompactPalette;
 use crate::utils::{fiat_amount, fiat_cost, price};
 pub use crate::utils::btc_bump::{BtcBumpDraft, BtcBumpQuote, BumpFee};
 
-const NO_QUOTE: &str = "Waiting for this send\u{2019}s details and today\u{2019}s rates";
+const NO_QUOTE: &str = "Waiting for today\u{2019}s rates";
+const SETTLED: &str = "This send is no longer pending";
+
+fn settled(state: &AppState) -> bool {
+    let ours: Vec<String> = crate::wallet::btc_address().into_iter().collect();
+    state.btc_bump_txid.as_deref().is_some_and(|id| {
+        CHANNEL.btc_transactions_rx.borrow().transactions.get(id).is_some_and(|t| !tx::Tx::from(t, &ours).can_bump())
+    })
+}
 
 pub fn draft(state: &AppState) -> Option<BtcBumpDraft> {
     let txid = state.btc_bump_txid.clone()?;
@@ -87,9 +95,10 @@ fn rates_body<'a>(state: &'a AppState, size: Size, cp: &'static CompactPalette, 
     let ccy = state.base_currency.code();
     let fx = price::cross("BTC", ccy);
     let tiers = CHANNEL.btc_node_rx.borrow().tiers;
-    let ready = ready(state).is_some();
-    let middle: Element<'a, Message> = match quote(state) {
-        None => container(text(NO_QUOTE).size(ROW_KEY * scale).color(cp.muted))
+    let settled = settled(state);
+    let ready = ready(state).is_some() && !settled;
+    let middle: Element<'a, Message> = match quote(state).filter(|_| !settled) {
+        None => container(text(if settled { SETTLED } else { NO_QUOTE }).size(ROW_KEY * scale).color(cp.muted))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
@@ -209,6 +218,11 @@ pub(crate) fn sign<'a>(state: &'a AppState, cp: &'static CompactPalette, scale: 
             .align_y(Alignment::Center)
             .boxed(),
         );
+        if send.as_ref().is_some_and(|t| !t.can_bump()) {
+            facts = facts
+                .push(Space::new().height(10.0 * scale).boxed())
+                .push(text(SETTLED).size(ROW_KEY * scale).color(cp.muted).boxed());
+        }
 
         let fields = SignFields {
             mode: EnableInputMode::detect(key_deleted, key_mode),
