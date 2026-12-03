@@ -179,12 +179,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
             state.xrp_copy_feedback = false;
         }
         Message::XrpTokenTabChanged(tab) => {
-            state.xrp_token_tab = tab;
-            resync_send_twin(state);
-            state.send_asset_picker_open = false;
-            if !state.send_amount.trim().is_empty() {
-                after_plain_edit(state, PlainField::XrpSendAmount);
-            }
+            pick_send_asset(state, tab);
         }
         Message::TagEdit(TagPane::Send) => {
             if send_to_xaddress(state) {
@@ -578,6 +573,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::SendRecipientCleared => {
             unlock_send(state);
+            state.send_paste_fault = None;
             state.send_recipient.clear();
             state.send_destination_tag.clear();
             state.send_tag_editing = false;
@@ -1209,6 +1205,7 @@ pub fn after_plain_edit(state: &mut AppState, field: PlainField) {
             derive_send_amount(state, rate);
         }
         PlainField::XrpSendRecipient => {
+            state.send_paste_fault = None;
             if state.send_step >= 2 {
                 unlock_send(state);
             }
@@ -1239,6 +1236,57 @@ fn unlock_send(state: &mut AppState) {
 
 pub(crate) fn send_to_xaddress(state: &AppState) -> bool {
     dannesk_xrpl_codec::xaddress::resolve(state.send_recipient.trim()).is_some_and(|r| r.from_xaddress)
+}
+
+// Fills the form from a pasted payment code, and false leaves the paste to the field.
+pub(crate) fn take_code(state: &mut AppState, text: &str) -> bool {
+    use crate::utils::payment_code::{read_xrp, CodeError};
+    let code = match read_xrp(text) {
+        Ok(code) => code,
+        Err(CodeError::TokenNotSupported) => {
+            state.send_paste_fault = Some(crate::ui::managexrp::xrpsend::TOKEN_NOT_SUPPORTED.to_string());
+            return true;
+        }
+        Err(CodeError::Refused) => return false,
+    };
+    let replaced = dannesk_xrpl_codec::xaddress::resolve(state.send_recipient.trim()).is_some()
+        && state.send_recipient.trim() != code.to;
+    state.send_recipient = code.to;
+    match code.tag {
+        Some(tag) => state.send_destination_tag = tag.to_string(),
+        None if replaced => state.send_destination_tag.clear(),
+        None => {}
+    }
+    after_plain_edit(state, PlainField::XrpSendRecipient);
+    let tab = match code.token {
+        Some(token) if !holds(token) => {
+            let display = crate::utils::tokens::by_code(token).map_or(token, |t| t.display);
+            state.send_amount.clear();
+            state.send_fiat_amount.clear();
+            state.send_paste_fault = Some(crate::ui::managexrp::xrpsend::not_held(display));
+            return true;
+        }
+        Some(token) => Some(XrpTokenTab::Token(token)),
+        None => code.amount.is_some().then_some(XrpTokenTab::Xrp),
+    };
+    if let Some(tab) = tab {
+        pick_send_asset(state, tab);
+    }
+    if let Some(amount) = code.amount {
+        state.send_amount = amount;
+        after_plain_edit(state, PlainField::XrpSendAmount);
+    }
+    true
+}
+
+fn pick_send_asset(state: &mut AppState, tab: XrpTokenTab) {
+    state.xrp_token_tab = tab;
+    state.send_paste_fault = None;
+    resync_send_twin(state);
+    state.send_asset_picker_open = false;
+    if !state.send_amount.trim().is_empty() {
+        after_plain_edit(state, PlainField::XrpSendAmount);
+    }
 }
 
 // With a tag set, the X-address: QR, address row and copy stay one string.
@@ -1366,6 +1414,7 @@ pub(crate) fn clear_send_form(state: &mut AppState) {
     state.send_seed_text.clear();
     state.send_seed_reveal = true;
     state.send_error = None;
+    state.send_paste_fault = None;
 }
 
 pub(crate) fn clear_cancel_form(state: &mut AppState) {
@@ -1682,6 +1731,84 @@ mod tests {
         state.replace_plain_field(PlainField::XrpSendRecipient, classic.to_string());
         after_plain_edit(&mut state, PlainField::XrpSendRecipient);
         assert_eq!(state.send_destination_tag, "", "the typed tag came back with the classic address");
+    }
+
+    #[test]
+    fn a_pasted_address_never_becomes_a_tag() {
+        let mut state = AppState::default();
+        let _ = handle(&mut state, Message::TagEdit(TagPane::Send));
+        assert!(!state.apply_plain_edit(PlainField::XrpSendTag, SecureOp::Paste(0, "rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY".to_string())));
+        assert_eq!(state.send_destination_tag, "", "the digits of a pasted address became a tag");
+        assert!(state.apply_plain_edit(PlainField::XrpSendTag, SecureOp::Paste(0, " 104829\n".to_string())));
+        assert_eq!(state.send_destination_tag, "104829");
+        assert!(!state.apply_plain_edit(PlainField::XrpReceiveTag, SecureOp::Paste(0, "Tag 104829".to_string())));
+        assert_eq!(state.receive_tag_draft, "");
+    }
+
+    #[test]
+    fn a_pasted_code_fills_the_send_form() {
+        let mut state = AppState::default();
+        state.xrp_token_tab = XrpTokenTab::Token("RLUSD");
+        assert!(take_code(&mut state, "xrpl:rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc?dt=77&amount=12.5"));
+        assert_eq!(state.send_recipient, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc");
+        assert_eq!(state.send_destination_tag, "77");
+        assert_eq!(state.send_amount, "12.5");
+        assert_eq!(state.xrp_token_tab, XrpTokenTab::Xrp);
+        assert!(!take_code(&mut state, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzk"), "a refused paste was taken as a code");
+    }
+
+    #[test]
+    fn a_code_without_a_tag_drops_the_tag_of_another_address() {
+        let mut state = AppState::default();
+        state.send_destination_tag = "5".to_string();
+        assert!(take_code(&mut state, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc"));
+        assert_eq!(state.send_destination_tag, "5", "a tag typed before any address was dropped");
+        assert!(take_code(&mut state, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc"));
+        assert_eq!(state.send_destination_tag, "5", "the same address dropped its tag");
+        assert!(take_code(&mut state, "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De"));
+        assert_eq!(state.send_destination_tag, "", "the last address's tag came along");
+    }
+
+    #[test]
+    fn a_partial_address_keeps_a_typed_tag() {
+        let mut state = AppState::default();
+        state.send_recipient = "rpcbQcdb".to_string();
+        state.send_destination_tag = "5".to_string();
+        assert!(take_code(&mut state, "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De"));
+        assert_eq!(state.send_destination_tag, "5", "a fragment counted as an address and took the tag");
+    }
+
+    #[test]
+    fn a_token_code_the_wallet_cannot_pay_says_why() {
+        let mut state = AppState::default();
+        state.send_amount = "100".to_string();
+        let request = crate::utils::payment_code::Request { amount: "5", token: Some("RLUSD") };
+        let code = crate::utils::payment_code::xrp_payload("rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc", None, Some(request)).unwrap();
+        assert!(take_code(&mut state, &code));
+        assert_eq!(state.send_recipient, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc");
+        assert_eq!(state.send_amount, "", "a typed amount stayed beside a token the wallet does not hold");
+        assert_eq!(state.send_paste_fault.as_deref(), Some("This wallet doesn't hold RLUSD"));
+        let _ = handle(&mut state, Message::XrpTokenTabChanged(XrpTokenTab::Xrp));
+        assert_eq!(state.send_paste_fault, None, "picking an asset kept the paste's note");
+
+        let text = "xrpl:rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De?amount=5&currency=RLUSD&issuer=rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
+        assert!(take_code(&mut state, text));
+        assert_eq!(state.send_recipient, "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc", "an unsupported code changed the address");
+        assert_eq!(state.send_paste_fault.as_deref(), Some("Token not supported"));
+
+        state.send_recipient = "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De".to_string();
+        after_plain_edit(&mut state, PlainField::XrpSendRecipient);
+        assert_eq!(state.send_paste_fault, None, "an edit to the address kept the paste's note");
+    }
+
+    #[test]
+    fn a_paste_during_review_returns_the_form_to_its_first_step() {
+        let mut state = AppState::default();
+        state.send_recipient = "rpcbQcdbjQrPvAVDzymF95vqht9M4wAzkc".to_string();
+        state.send_amount = "1".to_string();
+        state.send_step = 2;
+        assert!(take_code(&mut state, "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De?amount=2"));
+        assert_eq!(state.send_step, 0, "a pasted code left the review standing");
     }
 
     #[test]

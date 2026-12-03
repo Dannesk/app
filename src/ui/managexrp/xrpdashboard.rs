@@ -287,7 +287,7 @@ fn send_valid(state: &AppState) -> bool {
     let addr_ok = dannesk_xrpl_codec::xaddress::resolve(state.send_recipient.trim())
         .is_some_and(|r| own_xrp.as_deref() != Some(r.classic.as_str()));
     let amount = state.send_amount.trim().parse::<f64>().ok().filter(|v| *v > 0.0);
-    addr_ok && amount.is_some_and(|a| send_fits(state, a)) && !send_tag_red(state)
+    addr_ok && amount.is_some_and(|a| send_fits(state, a)) && !send_tag_red(state) && state.send_paste_fault.is_none()
 }
 
 fn send_pane<'a>(state: &'a AppState, cp: &'static CompactPalette, scale: f32) -> Element<'a, Message> {
@@ -304,12 +304,16 @@ const FIGURE_GAP: f32 = 6.0;
 pub(crate) const DROW_H: f32 = 18.0;
 pub(crate) const TOTAL_H: f32 = 31.0;
 
-fn recipient_hint(state: &AppState) -> Option<&'static str> {
+fn address_hint(state: &AppState) -> Option<&'static str> {
     let addr = state.send_recipient.trim();
     let (_, own_xrp, _, _) = CHANNEL.wallet_balance_rx.borrow().clone();
     let is_self = dannesk_xrpl_codec::xaddress::resolve(addr)
         .is_some_and(|r| own_xrp.as_deref() == Some(r.classic.as_str()));
     if is_self { Some(xrpsend::SELF_ERROR) } else { xrpsend::recipient_fault(addr) }
+}
+
+fn recipient_hint(state: &AppState) -> Option<String> {
+    address_hint(state).map(str::to_string).or_else(|| state.send_paste_fault.clone())
 }
 
 fn send_min_h(state: &AppState, inner: f32, cp: &'static CompactPalette, scale: f32) -> f32 {
@@ -344,7 +348,7 @@ fn send_form<'a>(state: &'a AppState, size: Size, cp: &'static CompactPalette, s
     let inner = (size.width / scale).max(1.0);
     let addr = state.send_recipient.trim();
     let hint = recipient_hint(state);
-    let valid = hint.is_none() && dannesk_xrpl_codec::xaddress::resolve(addr).is_some();
+    let valid = address_hint(state).is_none() && dannesk_xrpl_codec::xaddress::resolve(addr).is_some();
 
     let mut head = row![label("to", cp, scale)].align_y(Alignment::Center).width(Length::Fill);
     if !addr.is_empty() {
@@ -565,7 +569,7 @@ fn amount_face<'a>(state: &'a AppState, inner: f32, cp: &'static CompactPalette,
         panes_ui::link_word(twin, twin_ink, None, cp, scale)
     };
     let mut stage = column![
-        if xrpsend::holdings().len() > 1 {
+        if xrpsend::holdings().len() > 1 || state.send_paste_fault.is_some() {
             grid::receive_chip(display, false, Message::SendAssetPickerToggled, cp, scale)
         } else {
             screen::unit(display, cp, scale)

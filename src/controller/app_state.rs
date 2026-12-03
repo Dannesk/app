@@ -392,6 +392,7 @@ pub struct AppState {
     pub send_seed_text: SecureString,
     pub send_seed_reveal: bool,
     pub send_error: Option<String>,
+    pub send_paste_fault: Option<String>,
     pub create_mnemonic: SecureString,
     pub create_seed_reveal: bool,
     pub xrp_tx_selected: Option<String>,
@@ -698,6 +699,9 @@ impl AppState {
                 next
             }
             SecureOp::Paste(i, s) => {
+                if tag && !s.trim().chars().all(|c| c.is_ascii_digit()) {
+                    return false;
+                }
                 let mut next = buf.clone();
                 next.insert_str(byte_index(&buf, i), &keep(&s));
                 next
@@ -1012,6 +1016,7 @@ impl Default for AppState {
             send_seed_text: SecureString::input(),
             send_seed_reveal: true,
             send_error: None,
+            send_paste_fault: None,
             create_mnemonic: SecureString::input(),
             create_seed_reveal: true,
             xrp_tx_selected: None,

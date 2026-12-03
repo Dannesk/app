@@ -139,6 +139,17 @@ pub fn handle_message(state: &mut AppState, message: Message) -> Task<Message> {
             return Task::none();
         }
         Message::PlainEdit(field, op) => {
+            use crate::controller::message::{PlainField, SecureOp};
+            if let SecureOp::Paste(_, text) = &op {
+                let taken = match field {
+                    PlainField::XrpSendRecipient => crate::controller::xrp::take_code(state, text),
+                    PlainField::BtcSendRecipient => crate::controller::btc::take_code(state, text),
+                    _ => false,
+                };
+                if taken {
+                    return Task::none();
+                }
+            }
             if state.apply_plain_edit(field, op) {
                 after_plain_edit(state, field);
             }

@@ -23,6 +23,11 @@ pub(crate) const PREFIX_ERROR: &str = "An XRP address starts with r, or X for an
 pub(crate) const TAG_NONE: &str = "None";
 pub(crate) const TAG_EMBEDDED: &str = "embedded";
 pub(crate) const CHECKSUM_ERROR: &str = "That address fails its checksum";
+pub(crate) const TOKEN_NOT_SUPPORTED: &str = "Token not supported";
+
+pub(crate) fn not_held(display: &str) -> String {
+    format!("This wallet doesn't hold {display}")
+}
 
 const TAG_DIGITS: usize = 11; // one past u32::MAX's ten, so a digit too many shows red
 pub(crate) const TAG_COLS: usize = TAG_DIGITS + 1;

@@ -597,6 +597,18 @@ fn abandon_send() {
     let _ = crate::channel::CHANNEL.activity_tx.send(Some(log));
 }
 
+// Fills the form from a pasted bitcoin: code, and false leaves the paste to the field.
+pub(crate) fn take_code(state: &mut AppState, text: &str) -> bool {
+    let Ok(code) = crate::utils::payment_code::read_btc(text) else { return false };
+    state.btc_send_recipient = code.to;
+    after_plain_edit(state, PlainField::BtcSendRecipient);
+    if let Some(amount) = code.amount {
+        state.btc_send_amount = amount;
+        after_plain_edit(state, PlainField::BtcSendAmount);
+    }
+    true
+}
+
 pub fn after_plain_edit(state: &mut AppState, field: PlainField) {
     match field {
         PlainField::BtcSendAmount => {
@@ -774,4 +786,28 @@ pub(crate) fn forget_wallet(state: &mut AppState) {
     clear_btc_send_form(state);
     clear_btc_bump_form(state);
     state.btc_tx_selected = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pasted_bitcoin_code_fills_the_send_form() {
+        let mut state = AppState::default();
+        state.btc_send_max_on = true;
+        assert!(take_code(&mut state, "bitcoin:bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu?amount=0.0005&label=Shop"));
+        assert_eq!(state.btc_send_recipient, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+        assert_eq!(state.btc_send_amount, "0.0005");
+        assert!(!state.btc_send_max_on, "a code's amount left Max on");
+        assert!(!take_code(&mut state, "bitcoin:bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu?req-pop=1"), "a code with a required parameter was taken");
+    }
+
+    #[test]
+    fn a_paste_during_review_returns_the_form_to_its_first_step() {
+        let mut state = AppState::default();
+        state.btc_send_step = 2;
+        assert!(take_code(&mut state, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"));
+        assert_eq!(state.btc_send_step, 0, "a pasted code left the review standing");
+    }
 }
