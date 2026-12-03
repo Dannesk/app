@@ -9,7 +9,7 @@ use crate::controller::app_state::{AppState, EnableInputMode, TradeKind, TradeSi
 use crate::controller::message::{Message, PlainField, SecureField};
 use crate::controller::panes::{GridMsg, PaneKind};
 use crate::controller::xrp::{
-    review_ready, trade_available, trade_decimals, trade_fee_xrp_ok, trade_market_pair, trade_pay_asset, typed_price,
+    review_ready, trade_available, trade_decimals, trade_fee_xrp_ok, trade_market_pair, trade_over, trade_pay_asset, typed_price,
     xrp_reserve,
 };
 use crate::ui::components::compact;
@@ -362,36 +362,34 @@ fn gate(state: &AppState, quote: Option<&TradeQuote>, cp: &'static CompactPalett
     let avail = trade_available(state);
     let fee_ok = quote.map(trade_fee_xrp_ok).unwrap_or(true);
     let broke = typed > 0.0 && quote.is_some() && avail.is_some_and(|a| a <= 0.0);
-    let max = quote.and_then(|q| q.max_base).filter(|m| typed > m + 1e-9);
-    let over_wallet = max.is_some()
+    let over = quote.and_then(|q| trade_over(q, typed)).unwrap_or(false);
+    let over_wallet = over
         && match quote.and_then(|q| q.pay.as_deref()).and_then(|p| p.parse::<f64>().ok()) {
             Some(pay) => avail.is_some_and(|a| pay > a + 1e-9),
             None => state.trade_side == Some(TradeSide::Sell) && avail.is_some_and(|a| typed > a + 1e-9),
         };
     let resting = state.trade_mode == Some(TradeKind::Limit) && state.trade_tif == TradeTif::Gtc;
-    let note = match max {
-        Some(m) if resting && !over_wallet && !broke => xrp_reserve().map(|r| {
-            (
-                format!(
-                    "Max {} {}. GTC orders require {} reserve per order",
-                    format_token_amount(m, 6),
-                    disp(&state.trade_base),
-                    format_token_amount(r.per_object, 2),
-                ),
-                cp.amber,
-            )
-        }),
-        _ => None,
+    let note = if over && resting && !over_wallet && !broke {
+        xrp_reserve().map(|r| {
+            let reserve = format!("GTC orders require {} reserve per order", format_token_amount(r.per_object, 2));
+            let text = match quote.and_then(|q| q.max_base) {
+                Some(m) => format!("Max {} {}. {reserve}", format_token_amount(m, 6), disp(&state.trade_base)),
+                None => reserve,
+            };
+            (text, cp.amber)
+        })
+    } else {
+        None
     };
-    let over_plain = broke || (max.is_some() && note.is_none());
+    let over_plain = broke || (over && note.is_none());
     let label = if over_plain {
         (OVER_AVAILABLE, cp.red)
-    } else if !fee_ok && max.is_none() {
+    } else if !fee_ok && !over {
         (NO_XRP_FOR_FEE, cp.red)
     } else {
         ("Available", cp.dim)
     };
-    Gate { red: broke || max.is_some() || !fee_ok, label, note }
+    Gate { red: broke || over || !fee_ok, label, note }
 }
 
 fn stage_note(state: &AppState, quote: Option<&TradeQuote>, cp: &'static CompactPalette) -> Option<(String, Color)> {

@@ -963,8 +963,17 @@ pub fn review_ready(q: &crate::utils::trade::TradeQuote, fee: Option<u64>) -> bo
     q.lockable
         && fee.is_some()
         && typed > 0.0
-        && q.max_base.is_some_and(|m| typed <= m + 1e-9)
+        && trade_over(q, typed) == Some(false)
         && trade_fee_xrp_ok(q)
+}
+
+pub fn trade_over(q: &crate::utils::trade::TradeQuote, typed: f64) -> Option<bool> {
+    if q.ticket.anchor_is_pay() {
+        q.max_base.map(|m| typed > m + 1e-9)
+    } else {
+        let pay = q.pay.as_deref().and_then(|p| p.parse::<f64>().ok())?;
+        q.spendable.map(|s| pay > s + 1e-9)
+    }
 }
 
 pub fn trade_fee_xrp_ok(q: &crate::utils::trade::TradeQuote) -> bool {
@@ -1487,6 +1496,7 @@ mod tests {
             flags: vec!["tfSell".to_string()],
             lockable: true,
             max_base: Some(8213.10219),
+            spendable: Some(8213.10219),
         }
     }
 
