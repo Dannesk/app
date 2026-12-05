@@ -15,7 +15,7 @@
 
 ## Beta Version
 
-This app is free to use, but it's still in beta; therefore, you may see minor UI bugs across different platforms. You may also experience downtime and latency issues, depending on your geographical location. These minor bugs will be resolved by version 1.0.0
+This app is secure and free to use, but it's still in beta; therefore, you may see minor UI bugs across different platforms. You may also experience downtime and latency issues, as we cannot yet guarantee 100% uptime. These minor bugs will be resolved by version 1.0.0
 
 
 ## Features
@@ -23,7 +23,7 @@ This app is free to use, but it's still in beta; therefore, you may see minor UI
 - **Self-custodial** — Create or import wallets.
 - **Key management** — Full control over where the seed is stored: on-device or cold storage.
 - **XRPL DEX** — Trade stablecoins directly on the XRP Ledger's decentralized exchange, with routing across order books and AMM pools.
-- **Bitcoin HD wallet** — Fee tiers, custom transaction fees, rotating addresses, and Replace-by-Fee (RBF).
+- **Bitcoin HD wallet** — All four address types, fee tiers, custom transaction fees, and Replace-by-Fee (RBF).
 - **Live market data** — Prices, charts, and network data.
 - **Destination Tags** — Supports destination tags when sending or receiving.
 - **Custom dashboard** — Drag, Drop, and arrange panes on the dashboard.
