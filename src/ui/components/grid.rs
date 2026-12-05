@@ -138,6 +138,8 @@ fn top_bar<'a>(host: Host<'a>, cp: &'static CompactPalette, scale: f32) -> Eleme
         .align_y(Alignment::Center)
         .height(Length::Fill)
         .push(Space::new().width(Length::Fill).boxed())
+        .push(layout_tabs(host.grid.layout, host.wrap, cp, scale))
+        .push(Space::new().width(Length::Fixed(10.0 * scale)).boxed())
         .push(panels_button(host.grid.menu_open, host.wrap, cp, scale));
     container(bar)
     .width(Length::Fill)
@@ -161,6 +163,17 @@ fn panels_button<'a>(open: bool, wrap: fn(GridMsg) -> Message, cp: &'static Comp
             }
         })
         .boxed()
+}
+
+fn layout_tabs<'a>(current: usize, wrap: fn(GridMsg) -> Message, cp: &'static CompactPalette, scale: f32) -> Element<'a, Message> {
+    let mut tabs = row![tab_link("LAYOUT".to_string(), false, None, BAR_BUTTON, cp, scale)]
+        .spacing(4.0 * scale)
+        .align_y(Alignment::Center);
+    for layout in 0..panes::LAYOUTS {
+        let msg = Some(wrap(GridMsg::Layout(layout)));
+        tabs = tabs.push(tab_link((layout + 1).to_string(), layout == current, msg, BAR_BUTTON, cp, scale));
+    }
+    tabs.boxed()
 }
 
 
@@ -325,31 +338,33 @@ pub fn bare(_: &iced::Theme, _: button::Status) -> button::Style {
 
 pub fn period_links<'a>(current: ChartPeriod, wrap: fn(GridMsg) -> Message, cp: &'static CompactPalette, scale: f32) -> Element<'a, Message> {
     let link = |label: &str, period: ChartPeriod| -> Element<'a, Message> {
-        let active = current == period;
-        let word = label.to_uppercase();
-        let under = container(Space::new())
-            .width(Length::Fixed(word.chars().count() as f32 * PILL * scale * MONO_ADVANCE))
-            .height(Length::Fixed(1.0))
-            .style(move |_| container::Style { background: active.then_some(cp.text.into()), ..Default::default() });
-        button(column![text(word).font(MONO).size(PILL * scale), under].spacing(2.0 * scale))
-            .on_press(wrap(GridMsg::Period(period)))
-            .padding(Padding::new(0.0).top(2.0 * scale).left(4.0 * scale).right(4.0 * scale))
-            .style(move |_, status| button::Style {
-                background: None,
-                border: Border::default(),
-                text_color: if active {
-                    cp.text
-                } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                    cp.dim
-                } else {
-                    cp.muted
-                },
-                shadow: Shadow::default(),
-                snap: false,
-            })
-            .boxed()
+        tab_link(label.to_uppercase(), current == period, Some(wrap(GridMsg::Period(period))), PILL, cp, scale)
     };
     row![link("1h", ChartPeriod::OneHour), link("1d", ChartPeriod::OneDay)].spacing(4.0 * scale).boxed()
+}
+
+fn tab_link<'a>(word: String, active: bool, msg: Option<Message>, size: f32, cp: &'static CompactPalette, scale: f32) -> Element<'a, Message> {
+    let under = container(Space::new())
+        .width(Length::Fixed(word.chars().count() as f32 * size * scale * MONO_ADVANCE))
+        .height(Length::Fixed(1.0))
+        .style(move |_| container::Style { background: active.then_some(cp.text.into()), ..Default::default() });
+    button(column![text(word).font(MONO).size(size * scale), under].spacing(2.0 * scale))
+        .on_press_maybe(msg)
+        .padding(Padding::new(0.0).top(2.0 * scale).left(4.0 * scale).right(4.0 * scale))
+        .style(move |_, status| button::Style {
+            background: None,
+            border: Border::default(),
+            text_color: if active {
+                cp.text
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                cp.dim
+            } else {
+                cp.muted
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        })
+        .boxed()
 }
 
 
@@ -1563,7 +1578,13 @@ fn menu_panel<'a>(host: Host<'a>, cp: &'static CompactPalette, scale: f32) -> El
     let g = host.grid;
     let wrap = host.wrap;
 
-    let mut col = column![menu_head("panels", cp, scale)].width(Length::Fill);
+    let head = row![
+        menu_head("panels", cp, scale),
+        Space::new().width(Length::Fill),
+        menu_head(&format!("layout {}", g.layout + 1), cp, scale),
+    ]
+    .width(Length::Fill);
+    let mut col = column![head].width(Length::Fill);
     for kind in PaneKind::canonical(host.chain).iter().copied() {
         col = col.push(menu_item(
             kind.menu_label(),
@@ -1579,7 +1600,7 @@ fn menu_panel<'a>(host: Host<'a>, cp: &'static CompactPalette, scale: f32) -> El
     col = col
         .push(menu_sep(cp, scale))
      
-        .push(menu_item("Reset to default", None, Some("ctrl+0"), true, wrap(GridMsg::Reset), cp, scale));
+        .push(menu_item(&format!("Reset layout {} to default", g.layout + 1), None, Some("ctrl+0"), true, wrap(GridMsg::Reset), cp, scale));
 
     container(col)
         .width(Length::Fixed(MENU_W * scale))

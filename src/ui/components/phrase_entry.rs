@@ -196,7 +196,7 @@ pub fn view<'a>(e: Entry<'a>, m: &Metrics, cp: &'static CompactPalette, s: f32) 
         }
         (None, _) => {
             let bad = if e.revealed { phrase::bad_slots(text_all) } else { Vec::new() };
-            let status = if let Some(over) = line.and_then(|l| l.over) {
+            let status = if let Some(over) = line.and_then(|l| l.over).filter(|_| count > 0) {
                 Some((format!("{over} words \u{2014} expected {TARGET_WORDS}"), cp.red))
             } else if let Some(first) = bad.first() {
                 Some((format!("Word {} isn't in the word list", first + 1), cp.red))
@@ -216,7 +216,7 @@ pub fn view<'a>(e: Entry<'a>, m: &Metrics, cp: &'static CompactPalette, s: f32) 
             if let Some((words, ink)) = status {
                 left = left.push(msg(words, ink, m.text));
             }
-            if let Some(n) = line.and_then(|l| l.pasted) {
+            if let Some(n) = line.and_then(|l| l.pasted).filter(|_| count > 0) {
                 left = left.push(msg(format!("\u{b7} pasted {n} words"), cp.muted, m.text));
             }
         }

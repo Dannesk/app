@@ -24,15 +24,15 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
             state.btc_view = BtcView::Create;
         }
         Message::BtcGenerateMnemonic => {
-            if state.create_mnemonic.as_str().split_whitespace().count() == 0 {
+            if state.btc_create.mnemonic.as_str().split_whitespace().count() == 0 {
                 let mut entropy = [0u8; 32];
                 rand::rng().fill_bytes(&mut entropy);
                 let mnemonic = Mnemonic::from_entropy(&entropy).unwrap();
-                state.create_mnemonic = SecureString::new(mnemonic.to_string());
+                state.btc_create.mnemonic = SecureString::new(mnemonic.to_string());
             }
         }
         Message::BtcCopyMnemonic => {
-            let words = state.create_mnemonic.as_str().to_owned();
+            let words = state.btc_create.mnemonic.as_str().to_owned();
             if !words.is_empty() {
                 state.btc_copy_feedback = true;
                 crate::utils::clipboard::copy_secret(words);
@@ -48,8 +48,8 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
         Message::BtcCreateSubmitClicked => {
             if !crate::ui::components::wallet_setup::can_finish(
                 crate::ui::components::wallet_setup::SetupFlow::Create,
-                &state.create_mnemonic,
-                state.create_checked,
+                &state.btc_create.mnemonic,
+                state.btc_create.checked,
                 state.btc_word25,
                 &state.btc_bip39_input,
                 state.btc_import_mode,
@@ -68,7 +68,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
                 return Task::none();
             };
 
-            let mnemonic = state.create_mnemonic.take();
+            let mnemonic = state.btc_create.mnemonic.take();
             let bip39 = state.btc_bip39_input.take_trimmed();
             state.hold_entropy(SecureField::BtcEncryption);
             let encryption = state.btc_encryption_input.take_trimmed();
@@ -501,6 +501,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::BtcReimportFailed(e) => {
             state.btc_reimport_spinning = false;
+            state.release_entropy(SecureField::BtcReimportPassphrase);
             state.btc_reimport_error = Some(e);
         }
 
@@ -548,7 +549,7 @@ fn btc_receive_flash(state: &mut AppState, flash: ReceiveFlash) -> Task<Message>
 }
 
 pub(crate) fn clear_btc_reimport_form(state: &mut AppState) {
-    state.release_entropy();
+    state.release_entropy(SecureField::BtcReimportPassphrase);
     state.btc_reimport_seed_text.clear();
     state.btc_reimport_seed_reveal = true;
     state.btc_reimport_passphrase.clear();
@@ -559,8 +560,8 @@ pub(crate) fn clear_btc_reimport_form(state: &mut AppState) {
     state.btc_reimport_spinning = false;
 }
 
-fn reset_setup_form(state: &mut AppState) {
-    state.release_entropy();
+pub(crate) fn reset_setup_form(state: &mut AppState) {
+    state.release_entropy(SecureField::BtcEncryption);
     state.btc_seed_text.clear();
     state.btc_seed_reveal = true;
     state.btc_encryption_input.clear();
@@ -568,8 +569,6 @@ fn reset_setup_form(state: &mut AppState) {
     state.btc_bip39_input.clear();
     state.btc_bip39_reveal = false;
     state.btc_word25 = None;
-    state.create_mnemonic.clear();
-    state.create_seed_reveal = true;
     state.btc_import_mode = None;
     state.btc_script_type = None;
     state.btc_copy_feedback = false;
@@ -782,10 +781,7 @@ pub(crate) fn clear_btc_send_form(state: &mut AppState) {
 pub(crate) fn forget_wallet(state: &mut AppState) {
     state.btc_view = BtcView::Menu;
     state.btc_key_purge_requested = false;
-    clear_btc_receive_line(state);
-    clear_btc_send_form(state);
-    clear_btc_bump_form(state);
-    state.btc_tx_selected = None;
+    crate::controller::panes::clear_all_forms(state, crate::controller::panes::Chain::Btc);
 }
 
 #[cfg(test)]

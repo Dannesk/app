@@ -98,7 +98,7 @@ pub fn render_activity_log<'a>(
 
     let failed = log.any_error();
     let terminal = log.is_terminal();
-    let down = !terminal && !*CHANNEL.link_rx(log.health_key).borrow();
+    let down = !terminal && log.health_key != Some("local") && !*CHANNEL.link_rx(log.health_key).borrow();
 
     let (middle, ink) = if down {
         let status = link_words(log.health_key);

@@ -49,13 +49,13 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
             }
         },
         Message::GenerateMnemonic => {
-            if state.create_mnemonic.as_str().split_whitespace().count() == 0 {
+            if state.xrp_create.mnemonic.as_str().split_whitespace().count() == 0 {
                 use dannesk_btc_codec::bip39::Mnemonic;
                 use rand::RngExt;
                 let mut entropy = [0u8; 32];
                 rand::rng().fill(&mut entropy);
                 let mnemonic = Mnemonic::from_entropy(&entropy).unwrap();
-                state.create_mnemonic = SecureString::new(mnemonic.to_string());
+                state.xrp_create.mnemonic = SecureString::new(mnemonic.to_string());
             }
         }
         Message::Word25Chosen(yes) => {
@@ -165,7 +165,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
             state.xrp_wallet_copy_feedback = false;
         }
         Message::CopyMnemonic => {
-            let words = state.create_mnemonic.as_str().to_owned();
+            let words = state.xrp_create.mnemonic.as_str().to_owned();
             if !words.is_empty() {
                 state.xrp_copy_feedback = true;
                 crate::utils::clipboard::copy_secret(words);
@@ -413,8 +413,8 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
         Message::CreateSubmitClicked => {
             if !crate::ui::components::wallet_setup::can_finish(
                 crate::ui::components::wallet_setup::SetupFlow::Create,
-                &state.create_mnemonic,
-                state.create_checked,
+                &state.xrp_create.mnemonic,
+                state.xrp_create.checked,
                 state.xrp_word25,
                 &state.xrp_bip39_input,
                 state.xrp_import_mode,
@@ -430,7 +430,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
                 return Task::none();
             };
 
-            let mnemonic = state.create_mnemonic.take();
+            let mnemonic = state.xrp_create.mnemonic.take();
             let bip39 = state.xrp_bip39_input.take_trimmed();
             state.hold_entropy(SecureField::XrpEncryption);
             let encryption = state.xrp_encryption_input.take_trimmed();
@@ -844,6 +844,7 @@ pub fn handle(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::ReimportFailed(e) => {
             state.reimport_spinning = false;
+            state.release_entropy(SecureField::ReimportPassphrase);
             state.reimport_error = Some(e);
         }
         Message::KeyMgmtRestoreToggled => {
@@ -1434,8 +1435,8 @@ fn close_setup(state: &mut AppState) {
     state.xrp_view = XrpView::Menu;
 }
 
-fn reset_setup_form(state: &mut AppState) {
-    state.release_entropy();
+pub(crate) fn reset_setup_form(state: &mut AppState) {
+    state.release_entropy(SecureField::XrpEncryption);
     state.xrp_seed_text.clear();
     state.xrp_seed_reveal = true;
     state.xrp_encryption_input.clear();
@@ -1443,8 +1444,6 @@ fn reset_setup_form(state: &mut AppState) {
     state.xrp_bip39_input.clear();
     state.xrp_bip39_reveal = false;
     state.xrp_word25 = None;
-    state.create_mnemonic.clear();
-    state.create_seed_reveal = true;
     state.xrp_import_mode = None;
     state.xrp_copy_feedback = false;
     crate::controller::setup::reset(state, crate::controller::app_state::SetupChain::Xrp);
@@ -1458,7 +1457,7 @@ fn abandon_setup(state: &mut AppState, title: &'static str) {
 }
 
 pub(crate) fn clear_reimport_form(state: &mut AppState) {
-    state.release_entropy();
+    state.release_entropy(SecureField::ReimportPassphrase);
     state.reimport_seed_text.clear();
     state.reimport_seed_reveal = true;
     state.reimport_passphrase.clear();
@@ -1486,13 +1485,7 @@ pub(crate) fn forget_wallet(state: &mut AppState) {
     state.xrp_view = XrpView::Menu;
     state.receive_tag.clear();
     state.key_purge_requested = false;
-    clear_receive_form(state);
-    clear_send_form(state);
-    clear_trade_inputs(state);
-    clear_cancel_form(state);
-    clear_enable_form(state);
-    clear_disable_form(state);
-    state.xrp_tx_selected = None;
+    crate::controller::panes::clear_all_forms(state, crate::controller::panes::Chain::Xrp);
 }
 
 pub(crate) fn clear_disable_form(state: &mut AppState) {

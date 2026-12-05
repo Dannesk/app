@@ -173,7 +173,7 @@ impl SetupScreenParams<'_> {
 
     fn done(&self, state: &AppState, task: SetupTask) -> bool {
         match task {
-            SetupTask::Phrase => phrase_done(self.flow, self.seed, state.create_checked),
+            SetupTask::Phrase => phrase_done(self.flow, self.seed, state.create_phrase(self.chain).checked),
             SetupTask::AddressType => self.address_type.is_some_and(|t| self.address_types.contains(&t)),
             SetupTask::Word25 => word25_done(self.word25, self.w25),
             SetupTask::Storage => storage_done(self.mode, self.enc),
@@ -213,7 +213,7 @@ pub fn setup_screen<'a>(state: &'a AppState, prm: SetupScreenParams<'a>) -> Elem
             tool(eye_icon(prm.seed_reveal), !prm.seed_reveal, Some(reveal_msg(prm.seed_field)), cp, s),
         ),
         (SetupTask::Phrase, SetupFlow::Create)
-            if phrase::count(prm.seed.as_str()) == TARGET_WORDS && state.create_check.is_none() =>
+            if phrase::count(prm.seed.as_str()) == TARGET_WORDS && state.create_phrase(prm.chain).check.is_none() =>
         {
             let copy = if prm.copied {
                 done_tool(cp, s)
@@ -494,7 +494,7 @@ fn task_copy<'a>(
         SetupTask::Phrase => {
             let count = phrase::count(prm.seed.as_str());
             let sub = match prm.flow {
-                SetupFlow::Create if state.create_checked && count == TARGET_WORDS => plain("24 words \u{b7} checked".into(), cp.dim),
+                SetupFlow::Create if state.create_phrase(prm.chain).checked && count == TARGET_WORDS => plain("24 words \u{b7} checked".into(), cp.dim),
                 SetupFlow::Create => plain("Generate and write down 24 words".into(), cp.dim),
                 SetupFlow::Import if count == TARGET_WORDS && mnemonic_checksum_ok(prm.seed.as_str()) => {
                     plain("24 words \u{b7} checksum valid".into(), cp.dim)
@@ -686,12 +686,13 @@ fn create_phrase<'a>(
 ) -> Element<'a, Message> {
     let words: Vec<&str> = prm.seed.as_str().split_whitespace().collect();
     let generated = words.len() == TARGET_WORDS;
+    let create = state.create_phrase(prm.chain);
 
-    if let (true, Some(check)) = (generated, state.create_check.as_ref()) {
-        return check_view(&words, check, cp, s);
+    if let (true, Some(check)) = (generated, create.check.as_ref()) {
+        return check_view(&words, check, prm.chain, cp, s);
     }
 
-    let checked = state.create_checked && generated;
+    let checked = create.checked && generated;
     if checked && !prm.seed_reveal {
         return checked_view(m, phrase_w, cols, cp, s);
     }
@@ -699,14 +700,14 @@ fn create_phrase<'a>(
         phrase_entry::msg("Nothing generated yet".into(), cp.muted, m.text)
     } else if checked {
         phrase_entry::msg("\u{2713} checked".into(), cp.accent, m.text)
-    } else if let Some(p) = state.create_mismatch {
+    } else if let Some(p) = create.mismatch {
         phrase_entry::msg(format!("Word {} didn't match. Check your copy.", p + 1), cp.red, m.text)
     } else {
         phrase_entry::count_text(TARGET_WORDS, None, m.text, cp)
     };
     let right: Element<'a, Message> = match (generated, checked, prm.on_generate.clone()) {
         (false, _, Some(msg)) => line_button("Generate", msg, cp, s),
-        (true, false, _) => line_button("I've written them down", Message::SetupCheckStarted, cp, s),
+        (true, false, _) => line_button("I've written them down", Message::SetupCheckStarted(prm.chain), cp, s),
         _ => Space::new().boxed(),
     };
 
@@ -799,6 +800,7 @@ fn word_grid<'a>(
 fn check_view<'a>(
     words: &[&str],
     check: &crate::controller::app_state::PhraseCheck,
+    chain: SetupChain,
     cp:    &'static theme::CompactPalette,
     s:     f32,
 ) -> Element<'a, Message> {
@@ -845,7 +847,7 @@ fn check_view<'a>(
         .width(Length::Fill)
         .height(Length::Fixed(CHECK_H * s))
         .padding(Padding::new(0.0).top(9.0 * s))
-        .on_press(Message::SetupCheckPicked(i))
+        .on_press(Message::SetupCheckPicked(chain, i))
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
@@ -1035,7 +1037,7 @@ fn storage_task<'a>(
             column![
                 compact::boxed_secret(prm.enc_field, prm.enc, prm.enc_reveal, &hint, TASK_W, Some(prm.on_submit.clone()), cp, s),
                 Space::new().height(8.0 * s),
-                compact::meter_rows(held_bits(prm.enc, state.entropy_hold), entropy::Kdf::Argon2id, cp, s),
+                compact::meter_rows(held_bits(prm.enc, state.held_entropy(prm.enc_field)), entropy::Kdf::Argon2id, cp, s),
             ]
             .boxed()
         }

@@ -27,6 +27,9 @@ chmod 755 "$STAGE"
 install -Dm755 "$BIN"                  "$STAGE/usr/bin/dannesk"
 install -Dm644 "$HERE/dannesk.desktop" "$STAGE/usr/share/applications/dannesk.desktop"
 install -Dm644 "$ROOT/src/icon.svg"    "$STAGE/usr/share/icons/hicolor/scalable/apps/dannesk.svg"
+for n in 16 22 24 32 36 48 64; do
+    install -Dm644 "$HERE/icons/dannesk-icon-$n.svg" "$STAGE/usr/share/icons/hicolor/${n}x$n/apps/dannesk.svg"
+done
 
 if [ -f "$HERE/dannesk-archive-keyring.gpg" ]; then
     install -Dm644 "$HERE/dannesk-archive-keyring.gpg" \

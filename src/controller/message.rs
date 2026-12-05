@@ -4,7 +4,7 @@ use crate::controller::app_state::{
 use crate::channel::ActivityLogState;
 
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecureField {
     SendPassphrase,
     SendBip39,
@@ -36,10 +36,11 @@ pub enum SecureField {
     XrpImportSeed,
     XrpEncryption,
     XrpBip39,
-    CreateSeed,
+    XrpCreateSeed,
     BtcImportSeed,
     BtcEncryption,
     BtcBip39,
+    BtcCreateSeed,
 }
 
 impl SecureField {
@@ -57,7 +58,8 @@ impl SecureField {
                 | Self::BtcReimportSeed
                 | Self::XrpImportSeed
                 | Self::BtcImportSeed
-                | Self::CreateSeed
+                | Self::XrpCreateSeed
+                | Self::BtcCreateSeed
         )
     }
 }
@@ -164,8 +166,8 @@ pub enum Message {
     SecureEdit(SecureField, SecureOp),
     Phrase(SecureField, PhraseOp),
     SetupTaskOpened(SetupChain, SetupTask),
-    SetupCheckStarted,
-    SetupCheckPicked(usize),
+    SetupCheckStarted(SetupChain),
+    SetupCheckPicked(SetupChain, usize),
     SecureClearRequested(SecureField),
     PlainEdit(PlainField, SecureOp),
     FocusField(PlainField),

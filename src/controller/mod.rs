@@ -38,6 +38,13 @@ fn close_settings(state: &mut AppState) {
     state.prefs_erase_confirm = false;
 }
 
+fn forget_everything(state: &mut AppState) {
+    xrp::forget_wallet(state);
+    xrp::reset_setup_form(state);
+    btc::forget_wallet(state);
+    btc::reset_setup_form(state);
+}
+
 fn set_gate_enabled(state: &mut AppState, on: bool) {
     state.gate_enabled = on;
     crate::settings::set_gate_enabled(on);
@@ -176,11 +183,11 @@ pub fn handle_message(state: &mut AppState, message: Message) -> Task<Message> {
         Message::SetupTaskOpened(chain, task) => {
             setup::open(state, chain, task);
         }
-        Message::SetupCheckStarted => {
-            setup::start_check(state);
+        Message::SetupCheckStarted(chain) => {
+            setup::start_check(state, chain);
         }
-        Message::SetupCheckPicked(choice) => {
-            setup::pick(state, choice);
+        Message::SetupCheckPicked(chain, choice) => {
+            setup::pick(state, chain, choice);
         }
         Message::GateDigit(c) => {
             if state.gate_wiping || !c.is_ascii_digit() {
@@ -211,8 +218,7 @@ pub fn handle_message(state: &mut AppState, message: Message) -> Task<Message> {
             state.gate_error_at = None;
         }
         Message::GateWipeDone => {
-            xrp::forget_wallet(state);
-            btc::forget_wallet(state);
+            forget_everything(state);
             state.reset_settings();
             close_settings(state);
             state.gate_wiping = false;
@@ -422,8 +428,7 @@ pub fn handle_message(state: &mut AppState, message: Message) -> Task<Message> {
             if std::mem::take(&mut state.prefs_erase_confirm) {
                 wipe_wallet_data();
                 state.gate_exists = false;
-                xrp::forget_wallet(state);
-                btc::forget_wallet(state);
+                forget_everything(state);
                 state.reset_settings();
             }
         }
@@ -501,5 +506,202 @@ fn after_plain_edit(state: &mut AppState, field: crate::controller::message::Pla
         crate::controller::btc::after_plain_edit(state, field);
     } else {
         crate::controller::xrp::after_plain_edit(state, field);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::message::{PlainField, SecureField};
+
+    const XRP_PANES: [SecureField; 18] = [
+        SecureField::SendPassphrase,
+        SecureField::SendBip39,
+        SecureField::SendSeed,
+        SecureField::CancelPassphrase,
+        SecureField::CancelBip39,
+        SecureField::CancelSeed,
+        SecureField::TradePassphrase,
+        SecureField::TradeBip39,
+        SecureField::TradeSeed,
+        SecureField::EnablePassphrase,
+        SecureField::EnableBip39,
+        SecureField::EnableSeed,
+        SecureField::DisablePassphrase,
+        SecureField::DisableBip39,
+        SecureField::DisableSeed,
+        SecureField::ReimportPassphrase,
+        SecureField::ReimportBip39,
+        SecureField::ReimportSeed,
+    ];
+
+    const BTC_PANES: [SecureField; 9] = [
+        SecureField::BtcSendPassphrase,
+        SecureField::BtcSendBip39,
+        SecureField::BtcSendSeed,
+        SecureField::BtcBumpPassphrase,
+        SecureField::BtcBumpBip39,
+        SecureField::BtcBumpSeed,
+        SecureField::BtcReimportPassphrase,
+        SecureField::BtcReimportBip39,
+        SecureField::BtcReimportSeed,
+    ];
+
+    const SETUP: [SecureField; 8] = [
+        SecureField::XrpImportSeed,
+        SecureField::XrpEncryption,
+        SecureField::XrpBip39,
+        SecureField::XrpCreateSeed,
+        SecureField::BtcImportSeed,
+        SecureField::BtcEncryption,
+        SecureField::BtcBip39,
+        SecureField::BtcCreateSeed,
+    ];
+
+    type Text = fn(&mut AppState) -> &mut String;
+
+    fn xrp_text() -> [(PlainField, Text); 9] {
+        [
+            (PlainField::XrpSendRecipient, |s| &mut s.send_recipient),
+            (PlainField::XrpSendAmount, |s| &mut s.send_amount),
+            (PlainField::XrpSendFiat, |s| &mut s.send_fiat_amount),
+            (PlainField::XrpSendTag, |s| &mut s.send_destination_tag),
+            (PlainField::XrpReceiveTag, |s| &mut s.receive_tag_draft),
+            (PlainField::XrpReceiveAmount, |s| &mut s.receive_amount_draft),
+            (PlainField::TradeAmount, |s| &mut s.trade_amount),
+            (PlainField::TradeLimit, |s| &mut s.trade_limit_price),
+            (PlainField::TradePairQuery, |s| &mut s.trade_pair_query),
+        ]
+    }
+
+    fn btc_text() -> [(PlainField, Text); 6] {
+        [
+            (PlainField::BtcSendRecipient, |s| &mut s.btc_send_recipient),
+            (PlainField::BtcSendAmount, |s| &mut s.btc_send_amount),
+            (PlainField::BtcSendFiat, |s| &mut s.btc_send_fiat_amount),
+            (PlainField::BtcSendFee, |s| &mut s.btc_send_custom),
+            (PlainField::BtcBumpFee, |s| &mut s.btc_bump_fee),
+            (PlainField::BtcReceiveAmount, |s| &mut s.btc_receive_amount_draft),
+        ]
+    }
+
+    fn fill(state: &mut AppState, fields: &[SecureField]) {
+        for field in fields {
+            state.replace_secure_field(*field, "x".to_string());
+            assert!(state.secure_field_len(*field) > 0, "{field:?} did not take the text");
+        }
+    }
+
+    fn type_into(state: &mut AppState, fields: &[(PlainField, Text)]) {
+        for (_, text) in fields {
+            *text(state) = "1".to_string();
+        }
+    }
+
+    #[test]
+    fn removing_a_wallet_empties_every_form_of_its_chain_only() {
+        let mut state = AppState::default();
+        fill(&mut state, &XRP_PANES);
+        fill(&mut state, &BTC_PANES);
+        type_into(&mut state, &xrp_text());
+        type_into(&mut state, &btc_text());
+        state.key_mgmt_restoring = true;
+        state.btc_key_mgmt_restoring = true;
+        state.disable_token = Some("RLUSD");
+
+        xrp::forget_wallet(&mut state);
+        for field in XRP_PANES {
+            assert_eq!(state.secure_field_len(field), 0, "{field:?} survived removing the XRP wallet");
+        }
+        for (name, text) in xrp_text() {
+            assert!(text(&mut state).is_empty(), "{name:?} survived removing the XRP wallet");
+        }
+        for field in BTC_PANES {
+            assert!(state.secure_field_len(field) > 0, "removing the XRP wallet emptied {field:?}");
+        }
+        for (name, text) in btc_text() {
+            assert!(!text(&mut state).is_empty(), "removing the XRP wallet emptied {name:?}");
+        }
+        assert!(!state.key_mgmt_restoring, "the XRP wallet pane stayed on restore");
+        assert!(state.btc_key_mgmt_restoring, "removing the XRP wallet closed BTC's Restore key");
+        assert_eq!(state.disable_token, None, "tokens kept the old wallet's remove face");
+
+        btc::forget_wallet(&mut state);
+        for field in BTC_PANES {
+            assert_eq!(state.secure_field_len(field), 0, "{field:?} survived removing the BTC wallet");
+        }
+        for (name, text) in btc_text() {
+            assert!(text(&mut state).is_empty(), "{name:?} survived removing the BTC wallet");
+        }
+        assert!(!state.btc_key_mgmt_restoring, "the BTC wallet pane stayed on restore");
+    }
+
+    #[test]
+    fn each_chain_keeps_its_own_create_phrase() {
+        let mut state = AppState::default();
+        let _ = btc::handle(&mut state, Message::BtcCreateWalletClicked);
+        let _ = btc::handle(&mut state, Message::BtcGenerateMnemonic);
+        let btc_words = state.btc_create.mnemonic.as_str().to_owned();
+        assert_eq!(btc_words.split_whitespace().count(), 24, "BTC generated no phrase");
+        state.btc_create.checked = true;
+
+        let _ = xrp::handle(&mut state, Message::CreateWalletClicked);
+        let _ = xrp::handle(&mut state, Message::GenerateMnemonic);
+        assert_eq!(state.xrp_create.mnemonic.as_str().split_whitespace().count(), 24, "XRP generated no phrase");
+        assert_ne!(state.xrp_create.mnemonic.as_str(), btc_words, "XRP showed BTC's phrase");
+        assert_eq!(state.btc_create.mnemonic.as_str(), btc_words, "XRP's create replaced BTC's phrase");
+        assert!(state.btc_create.checked, "XRP's create undid BTC's check");
+
+        let _ = xrp::handle(&mut state, Message::BackClicked);
+        assert!(state.xrp_create.mnemonic.as_str().is_empty(), "leaving XRP's create kept its phrase");
+        assert_eq!(state.btc_create.mnemonic.as_str(), btc_words, "leaving XRP's create emptied BTC's phrase");
+        assert!(state.btc_create.checked, "leaving XRP's create undid BTC's check");
+    }
+
+    #[test]
+    fn a_chain_releases_only_its_own_strength_hold() {
+        let both = || {
+            let mut state = AppState::default();
+            for field in [SecureField::ReimportPassphrase, SecureField::BtcReimportPassphrase] {
+                state.replace_secure_field(field, "correct horse battery staple".to_string());
+                state.hold_entropy(field);
+            }
+            state
+        };
+        let held = |state: &AppState| {
+            (state.held_entropy(SecureField::ReimportPassphrase), state.held_entropy(SecureField::BtcReimportPassphrase))
+        };
+
+        let mut state = both();
+        let (xrp_hold, btc_hold) = held(&state);
+        assert!(xrp_hold.is_some_and(|bits| bits > 0.0) && btc_hold.is_some_and(|bits| bits > 0.0), "a hold took nothing");
+
+        xrp::clear_reimport_form(&mut state);
+        xrp::reset_setup_form(&mut state);
+        assert_eq!(held(&state), (None, btc_hold), "XRP's clears kept their own hold or touched BTC's");
+
+        let mut state = both();
+        btc::clear_btc_reimport_form(&mut state);
+        btc::reset_setup_form(&mut state);
+        assert_eq!(held(&state), (xrp_hold, None), "BTC's clears kept their own hold or touched XRP's");
+    }
+
+    #[test]
+    fn a_wipe_leaves_no_input_filled() {
+        let mut state = AppState::default();
+        fill(&mut state, &XRP_PANES);
+        fill(&mut state, &BTC_PANES);
+        fill(&mut state, &SETUP);
+        type_into(&mut state, &xrp_text());
+        type_into(&mut state, &btc_text());
+
+        forget_everything(&mut state);
+
+        for field in XRP_PANES.iter().chain(&BTC_PANES).chain(&SETUP) {
+            assert_eq!(state.secure_field_len(*field), 0, "{field:?} survived the wipe");
+        }
+        for (name, text) in xrp_text().into_iter().chain(btc_text()) {
+            assert!(text(&mut state).is_empty(), "{name:?} survived the wipe");
+        }
     }
 }

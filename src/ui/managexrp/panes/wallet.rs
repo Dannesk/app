@@ -126,7 +126,7 @@ fn restore<'a>(state: &'a AppState, cp: &'static CompactPalette, scale: f32) -> 
             scale,
         )]
         .width(Length::Fill);
-        let bits = wallet_setup::held_bits(&state.reimport_passphrase, state.entropy_hold);
+        let bits = wallet_setup::held_bits(&state.reimport_passphrase, state.held_entropy(SecureField::ReimportPassphrase));
         if bits > 0.0 {
             key = key
                 .push(Space::new().height(6.0 * scale).boxed())

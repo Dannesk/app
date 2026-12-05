@@ -228,6 +228,31 @@ impl std::fmt::Debug for PhraseCheck {
     }
 }
 
+#[derive(Debug)]
+pub struct CreatePhrase {
+    pub mnemonic: SecureString,
+    pub reveal: bool,
+    pub check: Option<PhraseCheck>,
+    pub checked: bool,
+    pub mismatch: Option<usize>,
+}
+
+impl Default for CreatePhrase {
+    fn default() -> Self {
+        Self { mnemonic: SecureString::input(), reveal: true, check: None, checked: false, mismatch: None }
+    }
+}
+
+impl CreatePhrase {
+    pub fn clear(&mut self) {
+        self.mnemonic.clear();
+        self.reveal = true;
+        self.check = None;
+        self.checked = false;
+        self.mismatch = None;
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PhraseLine {
     pub field: Option<SecureField>,
@@ -342,7 +367,7 @@ pub struct AppState {
  
     pub reimport_word25: bool,
  
-    pub entropy_hold: Option<f64>,
+    pub entropy_holds: HashMap<SecureField, f64>,
  
     pub key_purge_requested: bool,
     pub btc_key_purge_requested: bool,
@@ -393,8 +418,6 @@ pub struct AppState {
     pub send_seed_reveal: bool,
     pub send_error: Option<String>,
     pub send_paste_fault: Option<String>,
-    pub create_mnemonic: SecureString,
-    pub create_seed_reveal: bool,
     pub xrp_tx_selected: Option<String>,
     pub xrp_detail_copied: Option<String>,
     pub activity_log: Option<ActivityLogState>,
@@ -517,13 +540,26 @@ pub struct AppState {
     pub btc_behind_peak: Option<u64>,
     pub xrp_setup_task: SetupTask,
     pub btc_setup_task: SetupTask,
-    pub create_check: Option<PhraseCheck>,
-    pub create_checked: bool,
-    pub create_mismatch: Option<usize>,
+    pub xrp_create: CreatePhrase,
+    pub btc_create: CreatePhrase,
     pub phrase_line: PhraseLine,
 }
 
 impl AppState {
+    pub fn create_phrase(&self, chain: SetupChain) -> &CreatePhrase {
+        match chain {
+            SetupChain::Xrp => &self.xrp_create,
+            SetupChain::Btc => &self.btc_create,
+        }
+    }
+
+    pub fn create_phrase_mut(&mut self, chain: SetupChain) -> &mut CreatePhrase {
+        match chain {
+            SetupChain::Xrp => &mut self.xrp_create,
+            SetupChain::Btc => &mut self.btc_create,
+        }
+    }
+
     pub fn scale(&self) -> f32 {
         (self.window_width / 900.0)
             .clamp(1.0, 1.3)
@@ -565,7 +601,8 @@ impl AppState {
             SecureField::XrpImportSeed => (&mut self.xrp_seed_text, &mut self.xrp_seed_reveal),
             SecureField::XrpEncryption => (&mut self.xrp_encryption_input, &mut self.xrp_encryption_reveal),
             SecureField::XrpBip39 => (&mut self.xrp_bip39_input, &mut self.xrp_bip39_reveal),
-            SecureField::CreateSeed => (&mut self.create_mnemonic, &mut self.create_seed_reveal),
+            SecureField::XrpCreateSeed => (&mut self.xrp_create.mnemonic, &mut self.xrp_create.reveal),
+            SecureField::BtcCreateSeed => (&mut self.btc_create.mnemonic, &mut self.btc_create.reveal),
             SecureField::BtcImportSeed => (&mut self.btc_seed_text, &mut self.btc_seed_reveal),
             SecureField::BtcEncryption => (&mut self.btc_encryption_input, &mut self.btc_encryption_reveal),
             SecureField::BtcBip39 => (&mut self.btc_bip39_input, &mut self.btc_bip39_reveal),
@@ -872,11 +909,15 @@ impl AppState {
             let (buf, _) = self.secure_field_mut(field);
             crate::utils::entropy::bits(buf.as_str().trim())
         };
-        self.entropy_hold = Some(bits);
+        self.entropy_holds.insert(field, bits);
     }
 
-    pub fn release_entropy(&mut self) {
-        self.entropy_hold = None;
+    pub fn held_entropy(&self, field: SecureField) -> Option<f64> {
+        self.entropy_holds.get(&field).copied()
+    }
+
+    pub fn release_entropy(&mut self, field: SecureField) {
+        self.entropy_holds.remove(&field);
     }
 
     pub fn reset_settings(&mut self) {
@@ -972,7 +1013,7 @@ impl Default for AppState {
             btc_key_mgmt_restoring: false,
             reimport_step: 0,
             reimport_word25: false,
-            entropy_hold: None,
+            entropy_holds: HashMap::new(),
             key_purge_requested: false,
             btc_key_purge_requested: false,
             btc_tx_selected: None,
@@ -1017,8 +1058,6 @@ impl Default for AppState {
             send_seed_reveal: true,
             send_error: None,
             send_paste_fault: None,
-            create_mnemonic: SecureString::input(),
-            create_seed_reveal: true,
             xrp_tx_selected: None,
             xrp_detail_copied: None,
             activity_log: None,
@@ -1121,9 +1160,8 @@ impl Default for AppState {
             btc_behind_peak: None,
             xrp_setup_task: SetupTask::default(),
             btc_setup_task: SetupTask::default(),
-            create_check: None,
-            create_checked: false,
-            create_mismatch: None,
+            xrp_create: CreatePhrase::default(),
+            btc_create: CreatePhrase::default(),
             phrase_line: PhraseLine::default(),
             pin_wallet_identities: load_pin_wallet_identities(),
             gate_unlocked: !gate_enabled,
@@ -1239,7 +1277,8 @@ mod tests {
             SecureField::BtcImportSeed,
             SecureField::ReimportSeed,
             SecureField::BtcReimportSeed,
-            SecureField::CreateSeed,
+            SecureField::XrpCreateSeed,
+            SecureField::BtcCreateSeed,
             SecureField::SendSeed,
         ] {
             assert!(f.is_phrase(), "{f:?} holds a phrase");

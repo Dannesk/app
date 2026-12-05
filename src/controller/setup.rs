@@ -1,21 +1,28 @@
 use rand::seq::{index, SliceRandom};
 use rand::RngExt;
 
-use crate::controller::app_state::{AppState, PhraseCheck, SetupChain, SetupTask};
+use crate::controller::app_state::{AppState, PhraseCheck, PhraseLine, SetupChain, SetupTask};
+use crate::controller::message::SecureField;
 use crate::utils::phrase;
 
 pub const CHECK_SLOTS: usize = 3;
 pub const CHECK_CHOICES: usize = 4;
 
 pub fn reset(state: &mut AppState, chain: SetupChain) {
-    match chain {
-        SetupChain::Xrp => state.xrp_setup_task = SetupTask::default(),
-        SetupChain::Btc => state.btc_setup_task = SetupTask::default(),
+    let phrases = match chain {
+        SetupChain::Xrp => {
+            state.xrp_setup_task = SetupTask::default();
+            [SecureField::XrpImportSeed, SecureField::XrpCreateSeed]
+        }
+        SetupChain::Btc => {
+            state.btc_setup_task = SetupTask::default();
+            [SecureField::BtcImportSeed, SecureField::BtcCreateSeed]
+        }
+    };
+    state.create_phrase_mut(chain).clear();
+    if state.phrase_line.field.is_some_and(|f| phrases.contains(&f)) {
+        state.phrase_line = PhraseLine::default();
     }
-    state.create_check = None;
-    state.create_checked = false;
-    state.create_mismatch = None;
-    state.phrase_line = Default::default();
 }
 
 pub fn open(state: &mut AppState, chain: SetupChain, task: SetupTask) {
@@ -23,16 +30,19 @@ pub fn open(state: &mut AppState, chain: SetupChain, task: SetupTask) {
         SetupChain::Xrp => &mut state.xrp_setup_task,
         SetupChain::Btc => &mut state.btc_setup_task,
     };
-    if *open != task {
-        *open = task;
-        state.create_check = None;
-        state.create_mismatch = None;
+    if *open == task {
+        return;
     }
+    *open = task;
+    let create = state.create_phrase_mut(chain);
+    create.check = None;
+    create.mismatch = None;
 }
 
-pub fn start_check(state: &mut AppState) {
-    let words: Vec<&str> = state.create_mnemonic.as_str().split_whitespace().collect();
-    if words.len() != phrase::SLOTS || state.create_checked {
+pub fn start_check(state: &mut AppState, chain: SetupChain) {
+    let create = state.create_phrase_mut(chain);
+    let words: Vec<&str> = create.mnemonic.as_str().split_whitespace().collect();
+    if words.len() != phrase::SLOTS || create.checked {
         return;
     }
     let mut rng = rand::rng();
@@ -57,27 +67,28 @@ pub fn start_check(state: &mut AppState) {
         set.shuffle(&mut rng);
         row.copy_from_slice(&set);
     }
-    state.create_check = Some(PhraseCheck { positions, options, answered: 0 });
-    state.create_mismatch = None;
+    create.check = Some(PhraseCheck { positions, options, answered: 0 });
+    create.mismatch = None;
 }
 
-pub fn pick(state: &mut AppState, choice: usize) {
-    let Some(check) = state.create_check.as_mut() else { return };
+pub fn pick(state: &mut AppState, chain: SetupChain, choice: usize) {
+    let create = state.create_phrase_mut(chain);
+    let Some(check) = create.check.as_mut() else { return };
     let (Some(&p), Some(&picked)) = (
         check.positions.get(check.answered),
         check.options.get(check.answered).and_then(|o| o.get(choice)),
     ) else {
         return;
     };
-    if state.create_mnemonic.as_str().split_whitespace().nth(p) != Some(picked) {
-        state.create_check = None;
-        state.create_mismatch = Some(p);
+    if create.mnemonic.as_str().split_whitespace().nth(p) != Some(picked) {
+        create.check = None;
+        create.mismatch = Some(p);
         return;
     }
     check.answered += 1;
     if check.answered == CHECK_SLOTS {
-        state.create_check = None;
-        state.create_checked = true;
-        state.create_seed_reveal = false;
+        create.check = None;
+        create.checked = true;
+        create.reveal = false;
     }
 }

@@ -85,23 +85,9 @@ fn clear_pane_form(state: &mut AppState, chain: Chain, kind: PaneKind) {
     }
 }
 
-fn form_kinds(chain: Chain) -> &'static [PaneKind] {
-    match chain {
-        Chain::Xrp => &[
-            PaneKind::Send,
-            PaneKind::Receive,
-            PaneKind::Ticket,
-            PaneKind::Transactions,
-            PaneKind::Tokens,
-            PaneKind::Wallet,
-        ],
-        Chain::Btc => &[PaneKind::Send, PaneKind::Transactions, PaneKind::Wallet, PaneKind::Receive],
-    }
-}
-
 fn present_kinds(state: &mut AppState, chain: Chain) -> Vec<PaneKind> {
     let g = grid_mut(state, chain);
-    form_kinds(chain).iter().copied().filter(|k| g.has(*k)).collect()
+    PaneKind::canonical(chain).iter().copied().filter(|k| g.has(*k)).collect()
 }
 
 fn clear_forms_of_removed(state: &mut AppState, chain: Chain, before: Vec<PaneKind>) {
@@ -111,6 +97,16 @@ fn clear_forms_of_removed(state: &mut AppState, chain: Chain, before: Vec<PaneKi
         .collect();
     for kind in gone {
         clear_pane_form(state, chain, kind);
+    }
+}
+
+pub(crate) fn clear_all_forms(state: &mut AppState, chain: Chain) {
+    for kind in PaneKind::canonical(chain) {
+        clear_pane_form(state, chain, *kind);
+    }
+    if chain == Chain::Xrp {
+        state.trade_pair_list = None;
+        state.trade_pair_query.clear();
     }
 }
 
@@ -462,10 +458,14 @@ impl Preset {
 }
 
 
+pub const LAYOUTS: usize = 3;
+
 #[derive(Debug)]
 pub struct Grid {
     pub chain: Chain,
     pub panes: Option<pane_grid::State<PaneKind>>,
+    pub layout: usize,
+    trees: [Option<PaneTree>; LAYOUTS],
     pub preset: Option<Preset>,
     pub menu_open: bool,
     pub chart_period: ChartPeriod,
@@ -477,6 +477,9 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 pub const XRP_KEY: &str = "xrp_grid";
 pub const BTC_KEY: &str = "btc_grid";
 
+const TREE_KEYS: [&str; LAYOUTS] = ["tree", "tree_2", "tree_3"];
+const LAYOUT_KEY: &str = "layout";
+
 impl Default for Grid {
     fn default() -> Self {
         Self::new(Chain::Xrp)
@@ -485,9 +488,12 @@ impl Default for Grid {
 
 impl Grid {
     pub fn new(chain: Chain) -> Self {
+        let tree = PaneTree::default_layout_for(chain);
         Self {
             chain,
-            panes: Some(PaneTree::default_layout_for(chain).build()),
+            panes: Some(tree.build()),
+            layout: 0,
+            trees: std::array::from_fn(|_| Some(tree.clone())),
             preset: Some(Preset::Three),
             menu_open: false,
             chart_period: ChartPeriod::OneDay,
@@ -501,20 +507,47 @@ impl Grid {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
-            "tree": self.panes.as_ref().map(PaneTree::mirror).map(|t| t.to_json()).unwrap_or(Value::Null),
+        let mut out = json!({
             "chart_period": match self.chart_period { ChartPeriod::OneHour => "1h", ChartPeriod::OneDay => "1d" },
-        })
+        });
+        out[LAYOUT_KEY] = json!(self.layout);
+        for (i, key) in TREE_KEYS.iter().enumerate() {
+            let tree = if i == self.layout { self.panes.as_ref().map(PaneTree::mirror) } else { self.trees[i].clone() };
+            out[*key] = tree.map(|t| t.to_json()).unwrap_or(Value::Null);
+        }
+        out
     }
 
     pub fn from_json(chain: Chain, v: &Value) -> Option<Self> {
-        let tree = v.get("tree")?;
-        let panes = if tree.is_null() { None } else { Some(PaneTree::from_json(chain, tree)?.build()) };
+        let mut trees: [Option<PaneTree>; LAYOUTS] = Default::default();
+        for (slot, key) in trees.iter_mut().zip(TREE_KEYS) {
+            let tree = v.get(key)?;
+            *slot = if tree.is_null() { None } else { Some(PaneTree::from_json(chain, tree)?) };
+        }
+        let layout = v
+            .get(LAYOUT_KEY)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n < LAYOUTS)
+            .unwrap_or(0);
         let chart_period = match v.get("chart_period").and_then(Value::as_str) {
             Some("1h") => ChartPeriod::OneHour,
             _ => ChartPeriod::OneDay,
         };
-        Some(Self { chain, panes, preset: None, menu_open: false, chart_period, dirty: None })
+        let panes = trees[layout].as_ref().map(PaneTree::build);
+        Some(Self { chain, panes, layout, trees, preset: None, menu_open: false, chart_period, dirty: None })
+    }
+
+    pub fn switch(&mut self, layout: usize) -> bool {
+        if layout >= LAYOUTS || layout == self.layout {
+            return false;
+        }
+        self.trees[self.layout] = self.panes.as_ref().map(PaneTree::mirror);
+        self.layout = layout;
+        self.panes = self.trees[layout].as_ref().map(PaneTree::build);
+        self.preset = None;
+        self.touch();
+        true
     }
 
     fn touch(&mut self) {
@@ -749,6 +782,7 @@ pub enum GridMsg {
     Dragged(DragEvent),
     Preset(Preset),
     Reset,
+    Layout(usize),
     Period(ChartPeriod),
     SendSign,
     TicketSign,
@@ -821,19 +855,16 @@ pub fn handle(state: &mut AppState, chain: Chain, msg: GridMsg) -> Task<Message>
         }
         GridMsg::Reset => {
             if on_screen(state, chain) {
+                let before = present_kinds(state, chain);
                 let g = grid_mut(state, chain);
                 g.reset();
                 g.menu_open = false;
-                for kind in form_kinds(chain) {
-                    clear_pane_form(state, chain, *kind);
-                }
-                match chain {
-                    Chain::Xrp => {
-                        crate::controller::xrp::clear_trade_pair(state);
-                        crate::controller::xrp::ensure_trade_pair(state);
-                    }
-                    Chain::Btc => crate::controller::btc::set_balance_sats(state, false),
-                }
+                clear_forms_of_removed(state, chain, before);
+            }
+        }
+        GridMsg::Layout(layout) => {
+            if on_screen(state, chain) && grid_mut(state, chain).switch(layout) {
+                clear_all_forms(state, chain);
             }
         }
         GridMsg::Period(period) => {
@@ -906,56 +937,124 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reset_returns_the_btc_balance_to_btc() {
+    fn on_screen_state(chain: Chain) -> AppState {
         let mut state = AppState::default();
-        state.selected_tab = Tab::Btc;
-        state.btc_view = BtcView::Menu;
         state.activity_log = None;
-        state.btc_balance_sats = true;
-        let _ = handle(&mut state, Chain::Btc, GridMsg::Reset);
-        assert!(!state.btc_balance_sats);
+        match chain {
+            Chain::Xrp => {
+                state.selected_tab = Tab::Xrp;
+                state.xrp_view = XrpView::Menu;
+                state.xrp_grid = Grid::new(Chain::Xrp);
+            }
+            Chain::Btc => {
+                state.selected_tab = Tab::Btc;
+                state.btc_view = BtcView::Menu;
+                state.btc_grid = Grid::new(Chain::Btc);
+            }
+        }
+        state
     }
 
     #[test]
-    fn reset_sweeps_exactly_the_kinds_close_can_clear() {
-        for chain in [Chain::Xrp, Chain::Btc] {
-            for kind in form_kinds(chain) {
-                let mut state = AppState::default();
-                if (chain, *kind) == (Chain::Xrp, PaneKind::Receive) {
-                    state.receive_tag = "7".to_string();
-                    state.receive_tag_draft = "12345".to_string();
-                    state.receive_edit = crate::controller::app_state::ReceiveEdit::Tag;
-                    state.receive_request = Some((crate::controller::app_state::XrpTokenTab::Xrp, "25".to_string()));
-                    clear_pane_form(&mut state, chain, *kind);
-                    assert!(state.receive_tag_draft.is_empty());
-                    assert_eq!(state.receive_edit, crate::controller::app_state::ReceiveEdit::None);
+    fn reset_keeps_the_btc_balance_unit() {
+        let mut state = on_screen_state(Chain::Btc);
+        state.btc_balance_sats = true;
+        let chart = pane_of(state.btc_grid.panes.as_ref().unwrap(), PaneKind::Chart);
+        let _ = handle(&mut state, Chain::Btc, GridMsg::Close(chart));
+        let _ = handle(&mut state, Chain::Btc, GridMsg::Reset);
+        assert_eq!(PaneTree::mirror(state.btc_grid.panes.as_ref().unwrap()), PaneTree::btc_default_layout(), "Reset did not run");
+        assert!(state.btc_balance_sats, "Reset put the balance back to BTC");
+    }
+
+    #[test]
+    fn switching_layouts_starts_the_chains_forms_fresh() {
+        let mut state = on_screen_state(Chain::Xrp);
+        state.trade_base = "XRP".to_string();
+        state.trade_quote = "RLUSD".to_string();
+        state.trade_amount = "5".to_string();
+        state.send_recipient = "rDestination".to_string();
+        state.replace_secure_field(SecureField::SendSeed, "x".to_string());
+        state.replace_secure_field(SecureField::BtcSendSeed, "x".to_string());
+
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Layout(1));
+
+        assert_eq!(state.xrp_grid.layout, 1);
+        assert_eq!(state.secure_field_len(SecureField::SendSeed), 0, "the send credential followed the switch");
+        assert!(state.send_recipient.is_empty(), "the send address followed the switch");
+        assert!(state.trade_amount.is_empty(), "the ticket amount followed the switch");
+        assert_eq!(state.trade_base, "XRP", "the switch dropped the pair");
+        assert_eq!(state.trade_quote, "RLUSD", "the switch dropped the pair");
+        assert!(state.secure_field_len(SecureField::BtcSendSeed) > 0, "an XRP switch reached the BTC forms");
+    }
+
+    #[test]
+    fn reset_rebuilds_only_the_open_layout() {
+        let mut state = on_screen_state(Chain::Xrp);
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Layout(1));
+        let chart = pane_of(state.xrp_grid.panes.as_ref().unwrap(), PaneKind::Chart);
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Close(chart));
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Layout(0));
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Toggle(PaneKind::Ticket));
+        state.trade_base = "XRP".to_string();
+        state.trade_quote = "RLUSD".to_string();
+        state.trade_amount = "5".to_string();
+        state.send_amount = "2".to_string();
+
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Reset);
+
+        assert_eq!(PaneTree::mirror(state.xrp_grid.panes.as_ref().unwrap()), PaneTree::default_layout());
+        assert!(state.trade_amount.is_empty(), "the ticket Reset removed kept its amount");
+        assert_eq!(state.send_amount, "2", "Reset cleared a pane it kept");
+        assert_eq!(state.trade_base, "XRP", "Reset dropped the pair");
+        assert_eq!(state.trade_quote, "RLUSD", "Reset dropped the pair");
+        let _ = handle(&mut state, Chain::Xrp, GridMsg::Layout(1));
+        assert!(!state.xrp_grid.has(PaneKind::Chart), "Reset reached another layout");
+    }
+
+    #[test]
+    fn the_sweep_empties_every_pane_that_holds_input() {
+        use crate::controller::app_state::{ReceiveEdit, XrpTokenTab};
+        for (chain, credentials) in [
+            (
+                Chain::Xrp,
+                &[
+                    SecureField::SendSeed,
+                    SecureField::TradeSeed,
+                    SecureField::CancelSeed,
+                    SecureField::EnableSeed,
+                    SecureField::DisableSeed,
+                    SecureField::ReimportSeed,
+                ][..],
+            ),
+            (Chain::Btc, &[SecureField::BtcSendSeed, SecureField::BtcBumpSeed, SecureField::BtcReimportSeed][..]),
+        ] {
+            let mut state = AppState::default();
+            for field in credentials {
+                state.replace_secure_field(*field, "x".to_string());
+            }
+            state.receive_tag = "7".to_string();
+            state.receive_tag_draft = "12345".to_string();
+            state.receive_edit = ReceiveEdit::Tag;
+            state.receive_request = Some((XrpTokenTab::Xrp, "25".to_string()));
+            state.btc_receive_editing = true;
+            state.btc_receive_request = Some("0.001".to_string());
+
+            clear_all_forms(&mut state, chain);
+
+            for field in credentials {
+                assert_eq!(state.secure_field_len(*field), 0, "{field:?} survived the sweep");
+            }
+            match chain {
+                Chain::Xrp => {
+                    assert!(state.receive_tag_draft.is_empty(), "the receive draft survived the sweep");
+                    assert_eq!(state.receive_edit, ReceiveEdit::None);
                     assert!(state.receive_request.is_none());
-                    assert_eq!(state.receive_tag, "7");
-                    continue;
+                    assert_eq!(state.receive_tag, "7", "the sweep dropped the set receive tag");
                 }
-                if (chain, *kind) == (Chain::Btc, PaneKind::Receive) {
-                    state.btc_receive_editing = true;
-                    state.btc_receive_request = Some("0.001".to_string());
-                    clear_pane_form(&mut state, chain, *kind);
-                    assert!(!state.btc_receive_editing);
+                Chain::Btc => {
+                    assert!(!state.btc_receive_editing, "the BTC receive editor stayed open");
                     assert!(state.btc_receive_request.is_none());
-                    continue;
                 }
-                let field = match (chain, kind) {
-                    (Chain::Xrp, PaneKind::Send) => SecureField::SendSeed,
-                    (Chain::Xrp, PaneKind::Ticket) => SecureField::TradeSeed,
-                    (Chain::Xrp, PaneKind::Transactions) => SecureField::CancelSeed,
-                    (Chain::Xrp, PaneKind::Tokens) => SecureField::DisableSeed,
-                    (Chain::Xrp, PaneKind::Wallet) => SecureField::ReimportSeed,
-                    (Chain::Btc, PaneKind::Send) => SecureField::BtcSendSeed,
-                    (Chain::Btc, PaneKind::Transactions) => SecureField::BtcBumpSeed,
-                    (Chain::Btc, PaneKind::Wallet) => SecureField::BtcReimportSeed,
-                    _ => panic!("{kind:?} on {chain:?} is in form_kinds with no credential mapped"),
-                };
-                state.replace_secure_field(field, "x".to_string());
-                clear_pane_form(&mut state, chain, *kind);
-                assert_eq!(state.secure_field_len(field), 0);
             }
         }
     }
@@ -1185,9 +1284,44 @@ mod tests {
         json["tree"]["a"]["a"]["pane"] = serde_json::json!("order");
         assert!(Grid::from_json(Chain::Xrp, &json).is_none(), "an unknown pane name is the default layout");
         let mut json = g.to_json();
+        json["tree_3"]["a"]["a"]["pane"] = serde_json::json!("order");
+        assert!(Grid::from_json(Chain::Xrp, &json).is_none(), "an unknown pane in another layout is the default too");
+        let mut json = g.to_json();
         json["tree"]["ratio"] = serde_json::json!(1.5);
         assert!(Grid::from_json(Chain::Xrp, &json).is_none(), "a ratio outside (0, 1) is refused");
         assert!(Grid::from_json(Chain::Xrp, &serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn each_layout_keeps_its_own_tree() {
+        let mut g = Grid::default();
+        let chart = pane_of(g.panes.as_ref().unwrap(), PaneKind::Chart);
+        g.close_pane(chart);
+        assert!(g.switch(1));
+        assert_eq!(PaneTree::mirror(g.panes.as_ref().unwrap()), PaneTree::default_layout(), "a fresh layout opens on the default");
+        let send = pane_of(g.panes.as_ref().unwrap(), PaneKind::Send);
+        g.close_pane(send);
+        assert!(g.switch(0));
+        assert!(!g.has(PaneKind::Chart) && g.has(PaneKind::Send), "layout 1 lost its arrangement");
+
+        let mut back = Grid::from_json(Chain::Xrp, &g.to_json()).expect("parses");
+        assert_eq!(back.layout, 0);
+        assert!(!back.has(PaneKind::Chart) && back.has(PaneKind::Send));
+        assert!(back.switch(1));
+        assert!(back.has(PaneKind::Chart) && !back.has(PaneKind::Send), "layout 2 lost its arrangement");
+        assert!(!back.switch(1), "switching to the open layout did something");
+        assert!(!back.switch(LAYOUTS), "a layout past the last opened");
+        assert_eq!(Grid::from_json(Chain::Xrp, &back.to_json()).expect("parses").layout, 1, "the open layout was not saved");
+    }
+
+    #[test]
+    fn an_emptied_layout_comes_back_empty() {
+        let mut g = Grid { panes: None, ..Grid::default() };
+        assert!(g.switch(1));
+        assert!(g.panes.is_some());
+        assert!(g.switch(0));
+        assert!(g.panes.is_none(), "an emptied layout came back on the default");
+        assert!(Grid::from_json(Chain::Xrp, &g.to_json()).expect("parses").panes.is_none());
     }
 
     #[test]
